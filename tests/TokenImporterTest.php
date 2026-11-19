@@ -39,6 +39,33 @@ class TokenImporterTest extends SapphireTest
         $this->assertSame('Lora', $plain->all()['font/heading']['value']);
     }
 
+    public function testFigmaApiFormatFromExportPlugins(): void
+    {
+        $file = TokenFile::fromArray([
+            'name' => 'Silverwind',
+            'modes' => ['1:0' => 'Default', '1:1' => 'Dark'],
+            'variables' => [
+                ['id' => 'V:1', 'name' => 'color/primary', 'type' => 'COLOR', 'valuesByMode' => [
+                    '1:0' => ['r' => 0.8627, 'g' => 0.149, 'b' => 0.149, 'a' => 1],
+                    '1:1' => ['r' => 0, 'g' => 0, 'b' => 0, 'a' => 1],
+                ]],
+                ['id' => 'V:2', 'name' => 'color/base', 'type' => 'COLOR',
+                    'valuesByMode' => ['1:0' => ['r' => 1, 'g' => 1, 'b' => 1, 'a' => 0.5]]],
+                ['id' => 'V:3', 'name' => 'color/accent', 'type' => 'COLOR',
+                    'valuesByMode' => ['1:0' => ['type' => 'VARIABLE_ALIAS', 'id' => 'V:1']]],
+                ['id' => 'V:4', 'name' => 'font/body', 'type' => 'STRING', 'valuesByMode' => ['1:0' => 'Geist'],
+                    'resolvedValuesByMode' => ['1:0' => ['resolvedValue' => 'Geist', 'alias' => null]]],
+                ['id' => 'V:5', 'name' => 'size/gutter', 'type' => 'FLOAT', 'valuesByMode' => ['1:0' => 20]],
+            ],
+        ])->all();
+
+        $this->assertSame(['value' => '#dc2626', 'type' => 'color'], $file['silverwind/color/primary'], 'first mode, hex');
+        $this->assertSame('#ffffff80', $file['silverwind/color/base']['value'], 'transparency kept for the importer to report');
+        $this->assertSame('#dc2626', $file['silverwind/color/accent']['value'], 'alias resolved');
+        $this->assertSame('Geist', $file['silverwind/font/body']['value']);
+        $this->assertSame(20, $file['silverwind/size/gutter']['value']);
+    }
+
     public function testReferencesWithoutTheCollectionPrefixAndCycles(): void
     {
         $file = TokenFile::fromArray([

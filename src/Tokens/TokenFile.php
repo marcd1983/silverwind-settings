@@ -45,6 +45,9 @@ class TokenFile
 
     public static function fromArray(array $data): static
     {
+        if (static::isFigmaApiExport($data)) {
+            $data = static::fromFigmaApi($data);
+        }
         $file = new static();
         $file->collect($data, [], null);
         $file->resolveReferences();
@@ -64,6 +67,91 @@ class TokenFile
         $segments = array_map(fn ($s) => preg_replace('/\s+/', '-', trim($s)), $segments);
 
         return implode('/', array_filter($segments, fn ($s) => $s !== ''));
+    }
+
+    /**
+     * Figma's own variable format, as saved by "export variables" plugins
+     * (a collection, or a list of them, straight from the Plugin/REST API):
+     *   {"name": "Brand", "modes": {"1:0": "Default"}, "variables": [
+     *     {"id": "...", "name": "color/primary", "type": "COLOR",
+     *      "valuesByMode": {"1:0": {"r": 0.86, "g": 0.15, "b": 0.15, "a": 1}}}]}
+     */
+    private static function isFigmaApiExport(array $data): bool
+    {
+        $collections = array_is_list($data) ? $data : [$data];
+        foreach ($collections as $collection) {
+            $first = is_array($collection) ? ($collection['variables'][0] ?? null) : null;
+            if (
+                !is_array($first) || !isset($first['name'])
+                || !(isset($first['valuesByMode']) || isset($first['resolvedValuesByMode']))
+            ) {
+                return false;
+            }
+        }
+
+        return $collections !== [];
+    }
+
+    /** Converts Figma's variable format to DTCG tokens, using each collection's default (first) mode */
+    private static function fromFigmaApi(array $data): array
+    {
+        $collections = array_is_list($data) ? $data : [$data];
+
+        $names = []; // variable id => name, for aliases
+        foreach ($collections as $collection) {
+            foreach ($collection['variables'] as $variable) {
+                if (isset($variable['id'])) {
+                    $names[$variable['id']] = $variable['name'];
+                }
+            }
+        }
+
+        $tokens = [];
+        foreach ($collections as $i => $collection) {
+            $modes = array_keys((array) ($collection['modes'] ?? []));
+            $mode = $collection['defaultModeId'] ?? $modes[0] ?? null;
+            $group = (string) ($collection['name'] ?? 'collection-' . $i);
+
+            foreach ($collection['variables'] as $variable) {
+                $value = $variable['resolvedValuesByMode'][$mode]['resolvedValue']
+                    ?? $variable['valuesByMode'][$mode]
+                    ?? null;
+                if (is_array($value) && ($value['type'] ?? null) === 'VARIABLE_ALIAS') {
+                    $target = $names[$value['id'] ?? ''] ?? null;
+                    $value = $target === null ? null : '{' . str_replace('/', '.', $target) . '}';
+                }
+                if (is_array($value) && isset($value['r'], $value['g'], $value['b'])) {
+                    $value = static::rgbaToHex($value);
+                }
+                if ($value === null) {
+                    continue;
+                }
+                $tokens[$group][$variable['name']] = [
+                    '$value' => $value,
+                    '$type' => match ($variable['type'] ?? $variable['resolvedType'] ?? null) {
+                        'COLOR' => 'color',
+                        'FLOAT' => 'number',
+                        'STRING' => 'string',
+                        'BOOLEAN' => 'boolean',
+                        default => null,
+                    },
+                ];
+            }
+        }
+
+        return $tokens;
+    }
+
+    /** Figma colour {r, g, b, a} (0-1) as #rrggbb, or #rrggbbaa when transparent */
+    private static function rgbaToHex(array $c): string
+    {
+        $hex = '#';
+        foreach (['r', 'g', 'b'] as $k) {
+            $hex .= str_pad(dechex((int) round(max(0, min(1, (float) $c[$k])) * 255)), 2, '0', STR_PAD_LEFT);
+        }
+        $alpha = (float) ($c['a'] ?? 1);
+
+        return $alpha < 1 ? $hex . str_pad(dechex((int) round($alpha * 255)), 2, '0', STR_PAD_LEFT) : $hex;
     }
 
     private function collect(array $node, array $path, ?string $inheritedType): void
